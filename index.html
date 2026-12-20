@@ -173,6 +173,8 @@ function fit(pts, maxZoom, animate, margin = [44, 24]) {
   top += margin[0]; bottom += margin[1];                                   // room for the name tag and the markers
   const spare = innerHeight - 60 - top - bottom;
   if (spare < 0) bottom = Math.max(0, bottom + spare);
+  // Leaflet 1.9.4 would otherwise finish a running zoom later and jump back to the previous view
+  if (map._animatingZoom) map._onZoomTransitionEnd();
   map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [28, top], paddingBottomRight: [28, bottom], maxZoom, animate });
 }
 const dot = (pt, color, radius = 9) => L.circleMarker(pt, { radius, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1 }).addTo(layer);
@@ -192,11 +194,13 @@ function distKm(a, b) {
   return 12742 * Math.asin(Math.sqrt(h));
 }
 // Closest point of a place to pt: the place itself, or for a stream the closest point along its course
-function nearest(pt, p) {
-  if (!p.line) return { pt: at(p), km: distKm(pt, at(p)) };
+const nearest = (pt, p) => p.line ? nearestOn(pt, p.line) : { pt: at(p), km: distKm(pt, at(p)) };
+// For a stab outside a town: the closest point of its border (or its centre, should that be closer)
+const nearestEdge = (pt, p) => (p.area || []).map(ring => nearestOn(pt, ring)).reduce((a, b) => b.km < a.km ? b : a, nearest(pt, p));
+function nearestOn(pt, line) {
   const k = Math.cos(rad(pt[0])); let best = null, bestD = Infinity;
-  for (let i = 1; i < p.line.length; i++) {
-    const [y1, x1] = p.line[i - 1], [y2, x2] = p.line[i];
+  for (let i = 1; i < line.length; i++) {
+    const [y1, x1] = line[i - 1], [y2, x2] = line[i];
     const dx = (x2 - x1) * k, dy = y2 - y1, len = dx * dx + dy * dy;
     const t = len ? Math.max(0, Math.min(1, ((pt[1] - x1) * k * dx + (pt[0] - y1) * dy) / len)) : 0;
     const q = [y1 + t * (y2 - y1), x1 + t * (x2 - x1)], d = ((q[1] - pt[1]) * k) ** 2 + (q[0] - pt[0]) ** 2;
@@ -379,14 +383,15 @@ function submit(timeout) {
   if (G.mode === 'find') {
     if (pin) {
       const g = pin.getLatLng(); r.guess = [g.lat, g.lng];
-      const n = nearest(r.guess, p); r.truth = n.pt;
+      const n = nearestEdge(r.guess, p); r.near = n.pt;
+      if (p.line) r.truth = n.pt;
       r.inside = inArea(r.guess, p);                         // anywhere within a town counts in full
       r.km = r.inside ? 0 : n.km; r.score = scoreFor(r.km);
-      if (!r.inside) dashed(r.truth, r.guess);
-      frame = r.inside ? [...p.area.flat(), r.guess] : [r.truth, r.guess]; zoom = 13;
+      if (!r.inside) dashed(r.near, r.guess);
+      frame = r.inside ? [...p.area.flat(), r.guess] : [r.truth, r.near, r.guess]; zoom = 13;
     }
     drawArea(p);
-    r.text = r.inside ? `<span class="ok">בול!</span> הדקירה בתוך השטח של ${esc(p.name)}` : pin ? `הדקירה שלך במרחק <b>${fmtKm(r.km)}</b>${p.line ? ' מהנחל' : ''}` : 'הזמן נגמר בלי דקירה';
+    r.text = r.inside ? `<span class="ok">בול!</span> הדקירה בתוך השטח של ${esc(p.name)}` : pin ? `הדקירה שלך במרחק <b>${fmtKm(r.km)}</b>${p.line ? ' מהנחל' : p.area ? ' מגבול היישוב' : ''}` : 'הזמן נגמר בלי דקירה';
   } else {
     const typed = $('answer').value.trim(); r.typed = typed;
     if (typed && matches(typed, p)) { r.score = 1000; r.km = 0; r.text = `<span class="ok">נכון!</span> ${esc(p.name)}`; }
@@ -422,7 +427,7 @@ function finish() {
   G.res.forEach(r => {
     if (r.p.line) drawStream(r.p, 3);
     pts.push(r.truth);
-    if (r.guess) { pts.push(r.guess); if (!r.inside) dashed(r.truth, r.guess); dot(r.guess, SAND, 6); }
+    if (r.guess) { pts.push(r.guess); if (!r.inside) dashed(r.near || r.truth, r.guess); dot(r.guess, SAND, 6); }
     tag(dot(r.truth, ACCENT, 7), r.name);
   });
   const rows = G.res.map(r => `<tr><td>${esc(r.name)}</td><td>${r.km == null ? '–' : r.inside ? 'בתוך השטח' : r.km === 0 ? 'נכון' : fmtKm(r.km)}</td><td class="n">${r.score}</td></tr>`).join('');
