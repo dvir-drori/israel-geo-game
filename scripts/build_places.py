@@ -77,7 +77,7 @@ GENERIC = set("""
 
 # ---------------------------------------------------------------- fetching
 
-def http_json(url, data=None, tries=8, what=""):
+def http_json(url, data=None, tries=14, what=""):
     """GET/POST with patient retries: the public Overpass server often answers 429/502/504."""
     for attempt in range(1, tries + 1):
         try:
