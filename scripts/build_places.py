@@ -34,6 +34,10 @@ QUERIES = {
     "border": '[out:json][timeout:180];relation["ISO3166-1"="IL"][admin_level=2];out geom;',
     "settlements": f'[out:json][timeout:240];{AREA}'
         'nwr[place~"^(city|town|village|hamlet)$"]["name:he"](area.a);out center tags;',
+    "outlines": f'[out:json][timeout:300];{AREA}'
+        'way[place~"^(city|town|village|hamlet)$"]["name:he"](area.a);out tags geom;'
+        'relation[place~"^(city|town|village|hamlet)$"]["name:he"](area.a);out geom;'
+        'relation[boundary=administrative][admin_level~"^(8|9|10)$"]["name:he"](area.a);out geom;',
     "streams": f'[out:json][timeout:300];{AREA}'
         'way[waterway~"^(river|stream)$"]["name:he"](area.a);out tags geom;'
         'relation[waterway~"^(river|stream)$"]["name:he"](area.a);out geom;',
@@ -355,6 +359,86 @@ def main_stem(ways):
     return best
 
 
+def rings_of(el):
+    """Closed rings (outer and inner) of a way or multipolygon, or None when it does not close."""
+    if el["type"] == "way":
+        parts = [el.get("geometry", [])]
+    else:
+        parts = [m.get("geometry", []) for m in el.get("members", [])
+                 if m["type"] == "way" and m.get("role") in ("outer", "inner", "")]
+    parts = [[(p["lat"], p["lon"]) for p in g if p] for g in parts]
+    parts, rings = [g for g in parts if len(g) > 1], []
+    while parts:
+        ring = parts.pop()
+        while ring[0] != ring[-1]:
+            for i, g in enumerate(parts):
+                if ring[-1] in (g[0], g[-1]):
+                    ring = ring + (g if g[0] == ring[-1] else g[::-1])[1:]
+                    parts.pop(i)
+                    break
+            else:
+                return None
+        rings.append(ring)
+    return rings or None
+
+
+def ring_km2(ring):
+    k = math.cos(math.radians(ring[0][0])) * 111.32 * 110.57
+    return abs(sum(a[1] * b[0] - b[1] * a[0] for a, b in zip(ring, ring[1:]))) / 2 * k
+
+
+def in_rings(pt, rings):
+    y, x = pt
+    return sum((a[0] > y) != (b[0] > y) and x < (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]) + a[1]
+               for r in rings for a, b in zip(r, r[1:])) % 2 == 1
+
+
+def make_area_finder(outlines):
+    """Return find(name, alternative names, point) -> simplified outline of that settlement.
+
+    The municipal border is preferred, being the largest outline that carries the exact name.
+    Joint councils (קדימה - צורן) are used only for a place that has no outline of its own.
+    """
+    shapes = []
+    for el in outlines:
+        name, rings = clean(el["tags"]["name:he"]), rings_of(el)
+        if not rings or name.startswith("מועצה אזורית"):
+            continue
+        plain = re.sub(r"\(.*?\)", "", name).strip()
+        parts = {norm(x) for x in [plain] + re.split(r"\s*-\s*", plain)} - {""}
+        lats = [p[0] for r in rings for p in r]
+        shapes.append((light(name), norm(name), plain, parts, rings, max(map(ring_km2, rings)), min(lats), max(lats)))
+
+    def find(name, alt, pt):
+        keys = {norm(n) for n in [name] + alt}
+        best = None
+        for lt, key, plain, parts, rings, size, lo, hi in shapes:
+            if not lo - 0.01 < pt[0] < hi + 0.01:
+                continue
+            holds = in_rings(pt, rings)
+            if lt == light(name) and (holds or min(km(pt, p) for r in rings for p in r) < 0.5):
+                rank = 3
+            elif holds and key in keys:
+                rank = 2
+            elif holds and (name.startswith(plain + " ")
+                            or any(p in keys or len(p) > 2 and any(lev(p, k) <= 1 for k in keys) for p in parts)):
+                rank = 1
+            else:
+                continue
+            if best is None or (rank, size) > best[0]:
+                best = ((rank, size), rings)
+        if not best:
+            return None
+        (_, size), rings = best
+        out = []
+        for r in rings:
+            short = simplify(r, 0.05 if size > 5 else 0.02)
+            if len(short) > 3 and (ring_km2(r) > 0.02 or len(rings) == 1):
+                out.append([[round(p[0], 4), round(p[1], 4)] for p in short])
+        return out or None
+    return find
+
+
 def midpoint(line):
     half = sum(km(a, b) for a, b in zip(line, line[1:])) / 2
     for a, b in zip(line, line[1:]):
@@ -380,7 +464,7 @@ def item(name, alt, kind, pt, tier, **extra):
     return out
 
 
-def build_settlements(elements, cbs, inside):
+def build_settlements(elements, cbs, inside, area_of):
     groups = defaultdict(list)
     for el in elements:
         name = clean(el["tags"]["name:he"])
@@ -452,9 +536,12 @@ def build_settlements(elements, cbs, inside):
                     pop = row["pop"]
                     fixed.append(f"{c[0][0]} {osm}->{pop}")
             tier = EASY if (pop or 0) > 50000 else MEDIUM if (pop or 0) >= 5000 else HARD
-            out.append(item(c[0][0], [a for e in els for a in alts(e["tags"])], "settlement", c[0][1], tier, pop=pop))
+            alt = [a for e in els for a in alts(e["tags"])]
+            out.append(item(c[0][0], alt, "settlement", c[0][1], tier, pop=pop, area=area_of(c[0][0], alt, c[0][1])))
     print(f"settlements: {len(out)}, population from CBS {cbs['year']}: {filled}, "
           f"still unknown: {sum('pop' not in p for p in out)}, namesakes dropped: {dropped}")
+    print(f"  with an outline: {sum('area' in p for p in out)}; without: "
+          + ", ".join(p["name"] for p in out if "area" not in p))
     print("  OSM populations replaced (off by 2x or more): " + "; ".join(fixed))
     return out
 
@@ -588,7 +675,7 @@ def main():
     cbs = cached(cache, "cbs", fetch_cbs)
 
     inside = make_inside(raw["border"])
-    places = build_settlements(raw["settlements"], cbs, inside)
+    places = build_settlements(raw["settlements"], cbs, inside, make_area_finder(raw["outlines"]))
     places += build_streams(raw["streams"], inside)
     places += build_poi(raw["poi"], inside, {norm(p["name"]) for p in places})
     places.sort(key=lambda p: (p["tier"], p["type"], p["name"], p["lat"]))

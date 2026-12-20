@@ -128,7 +128,7 @@ const ACCENT = '#ff5a36', SAND = '#e8c872';
 const small = matchMedia('(max-width:700px),(max-height:500px)');   // same condition as the CSS
 
 // ---------- places ----------
-// {name, alt:[...], type, lat, lon, pop?, len_km?, line?:[[lat,lon],...], tier}, built by scripts/build_places.py
+// {name, alt:[...], type, lat, lon, pop?, len_km?, line?:[[lat,lon],...], area?:[ring,...], tier}, built by scripts/build_places.py
 let PLACES = [], NORM_INDEX = [];
 const groupOf = p => p.type === 'settlement' || p.type === 'stream' ? p.type : 'poi';
 const ASK = { settlement: 'היישוב', stream: 'הנחל', peak: 'הפסגה', spring: 'המעיין', viewpoint: 'נקודת התצפית', island: 'האי', valley: 'העמק או המכתש' };
@@ -178,6 +178,7 @@ function fit(pts, maxZoom, animate, margin = [44, 24]) {
 const dot = (pt, color, radius = 9) => L.circleMarker(pt, { radius, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1 }).addTo(layer);
 const tag = (marker, text) => marker.bindTooltip(esc(text), { permanent: true, direction: 'top', className: 'tag', offset: [0, -8] });
 const dashed = (a, b) => L.polyline([a, b], { color: '#fff', dashArray: '6 6', weight: 2 }).addTo(layer);
+const drawArea = p => p.area && L.polygon(p.area, { color: '#fff', weight: 2, fillColor: ACCENT, fillOpacity: .25, interactive: false }).addTo(layer);
 function drawStream(p, weight = 5) {
   L.polyline(p.line, { color: '#fff', weight: weight + 4, opacity: .9, interactive: false }).addTo(layer);
   L.polyline(p.line, { color: ACCENT, weight, interactive: false }).addTo(layer);
@@ -202,6 +203,15 @@ function nearest(pt, p) {
     if (d < bestD) { bestD = d; best = q; }
   }
   return { pt: best, km: distKm(pt, best) };
+}
+// Is pt within the town's own outline? Even-odd over all rings, so holes count as outside
+function inArea(pt, p) {
+  let inside = false;
+  for (const ring of p.area || []) for (let i = 1; i < ring.length; i++) {
+    const [y1, x1] = ring[i - 1], [y2, x2] = ring[i];
+    if ((y1 > pt[0]) !== (y2 > pt[0]) && pt[1] < (x2 - x1) * (pt[0] - y1) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
 }
 const scoreFor = km => Math.round(1000 * Math.exp(-Math.max(0, km - FULL_KM) / SCALE_KM));
 const fmtKm = km => km < 1 ? Math.round(km * 1000) + ' מ׳' : km.toFixed(1) + ' ק״מ';
@@ -228,14 +238,39 @@ function lev(a, b) {
   }
   return prev[n];
 }
-function variants(p) {
+function spellings(p) {
   const v = [p.name, ...(p.alt || [])], parts = p.name.split(/\s*[-–]\s*/);
   if (parts.length > 1 && parts[0].length >= 2) v.push(parts[0]);
-  return v.map(norm).filter(Boolean);
+  return v;
 }
+const variants = p => spellings(p).map(norm).filter(Boolean);
+const close = (t, v) => lev(t, v) <= (v.length <= 3 ? 0 : v.length <= 6 ? 1 : 2);
 function matches(typed, p) {
+  if (p.type === 'stream') return matchesStream(typed, p);
   const t = norm(typed); if (!t) return false;
-  return variants(p).some(v => lev(t, v) <= (v.length <= 3 ? 0 : v.length <= 6 ? 1 : 2));
+  return variants(p).some(v => close(t, v));
+}
+
+// Streams are compared without the word "נחל", which all of them share and which would otherwise
+// make every name long enough for two typos. The article is optional: ירקון / הירקון.
+const bare = s => s.trim().replace(/^(נחל|נהר)(\s+|$)/, '');
+const plain = s => bare(s).replace(/[\u0591-\u05C7'"׳״`’‘“”\s\-–—־]/g, '');
+const noThe = s => s.length > 2 && s[0] === 'ה' ? s.slice(1) : s;
+const sameStream = (a, b) => a !== '' && (a === b || noThe(a) === b || a === noThe(b));
+// Another stream whose name was typed, by exact spelling (plain) or after normalisation
+const otherStream = (typed, p, form) => {
+  const t = form(typed), others = PLACES.filter(o => o !== p && o.type === 'stream');
+  const by = same => others.find(o => spellings(o).some(n => same(t, form(n))));
+  return t && (by((a, b) => a === b) || by(sameStream)) || null;
+};
+const bareNorm = s => norm(bare(s));
+function matchesStream(typed, p) {
+  const names = spellings(p), t = bareNorm(typed);
+  if (names.some(n => sameStream(plain(typed), plain(n)))) return true;
+  if (otherStream(typed, p, plain)) return false;
+  if (names.some(n => sameStream(t, bareNorm(n)))) return true;
+  if (!t || otherStream(typed, p, bareNorm)) return false;
+  return names.some(n => bareNorm(n) && close(t, bareNorm(n)));
 }
 function findTyped(typed) {   // exact-normalised lookup of another place, identical spelling first
   const t = norm(typed); if (!t) return null;
@@ -298,7 +333,7 @@ function next() {
   } else {
     $('q').textContent = `מה שם ${ASK[p.type] || 'האתר'}?`;
     $('dockName').classList.remove('hidden'); $('answer').value = '';
-    $('answer').placeholder = p.line ? 'השם המלא, כולל "נחל"' : 'איך קוראים למקום?';
+    $('answer').placeholder = p.line ? 'אפשר גם בלי המילה "נחל"' : 'איך קוראים למקום?';
     if (p.line) drawStream(p, 6);
     else {
       L.circleMarker(at(p), { radius: 14, color: ACCENT, weight: 3, fill: false }).addTo(layer);
@@ -344,16 +379,19 @@ function submit(timeout) {
   if (G.mode === 'find') {
     if (pin) {
       const g = pin.getLatLng(); r.guess = [g.lat, g.lng];
-      const n = nearest(r.guess, p); r.truth = n.pt; r.km = n.km; r.score = scoreFor(n.km);
-      dashed(r.truth, r.guess);
-      frame = [r.truth, r.guess]; zoom = 13;
+      const n = nearest(r.guess, p); r.truth = n.pt;
+      r.inside = inArea(r.guess, p);                         // anywhere within a town counts in full
+      r.km = r.inside ? 0 : n.km; r.score = scoreFor(r.km);
+      if (!r.inside) dashed(r.truth, r.guess);
+      frame = r.inside ? [...p.area.flat(), r.guess] : [r.truth, r.guess]; zoom = 13;
     }
-    r.text = pin ? `הדקירה שלך במרחק <b>${fmtKm(r.km)}</b>${p.line ? ' מהנחל' : ''}` : 'הזמן נגמר בלי דקירה';
+    drawArea(p);
+    r.text = r.inside ? `<span class="ok">בול!</span> הדקירה בתוך השטח של ${esc(p.name)}` : pin ? `הדקירה שלך במרחק <b>${fmtKm(r.km)}</b>${p.line ? ' מהנחל' : ''}` : 'הזמן נגמר בלי דקירה';
   } else {
     const typed = $('answer').value.trim(); r.typed = typed;
     if (typed && matches(typed, p)) { r.score = 1000; r.km = 0; r.text = `<span class="ok">נכון!</span> ${esc(p.name)}`; }
     else {
-      const other = typed && findTyped(typed);
+      const other = typed && (p.line && (otherStream(typed, p, plain) || otherStream(typed, p, bareNorm)) || findTyped(typed));
       if (other) {
         const n = nearest(at(other), p); r.guess = at(other); r.truth = n.pt; r.km = n.km; r.score = scoreFor(n.km);
         if (other.line) L.polyline(other.line, { color: SAND, weight: 4, interactive: false }).addTo(layer);
@@ -384,10 +422,10 @@ function finish() {
   G.res.forEach(r => {
     if (r.p.line) drawStream(r.p, 3);
     pts.push(r.truth);
-    if (r.guess) { pts.push(r.guess); dashed(r.truth, r.guess); dot(r.guess, SAND, 6); }
+    if (r.guess) { pts.push(r.guess); if (!r.inside) dashed(r.truth, r.guess); dot(r.guess, SAND, 6); }
     tag(dot(r.truth, ACCENT, 7), r.name);
   });
-  const rows = G.res.map(r => `<tr><td>${esc(r.name)}</td><td>${r.km == null ? '–' : r.km === 0 ? 'נכון' : fmtKm(r.km)}</td><td class="n">${r.score}</td></tr>`).join('');
+  const rows = G.res.map(r => `<tr><td>${esc(r.name)}</td><td>${r.km == null ? '–' : r.inside ? 'בתוך השטח' : r.km === 0 ? 'נכון' : fmtKm(r.km)}</td><td class="n">${r.score}</td></tr>`).join('');
   $('endBody').innerHTML = `<h2>סיום המשחק</h2><div class="big">${total} <span class="small">מתוך ${G.qs.length * 1000}</span></div>
     <table><thead><tr><th>מקום</th><th>${G.mode === 'find' ? 'מרחק' : 'תוצאה'}</th><th>ניקוד</th></tr></thead><tbody>${rows}</tbody></table>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="again" style="flex:1">משחק חדש</button><button id="look" style="flex:1;background:#fff">להסתכל במפה</button></div>`;
