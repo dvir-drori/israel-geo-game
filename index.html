@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מכירים את הארץ?</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0d1b14;--paper:#f4efe3;--sand:#e8c872;--accent:#ff5a36;--ok:#2fae6b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;touch-action:manipulation}
+body{font:16px/1.5 Rubik,Arial,sans-serif;color:var(--ink);background:#0d1b14;overflow:hidden}
+#map{position:fixed;inset:0;z-index:0;background:#0d1b14}
+.bar{position:fixed;top:0;inset-inline:0;z-index:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:rgba(13,27,20,.88);color:var(--paper)}
+.bar .q{font-size:clamp(20px,4vw,30px);font-weight:700;flex:1 1 auto}
+.bar .q b{color:var(--sand)}
+.bar .hint{display:block;font-size:14px;font-weight:400;opacity:.85}
+.bar .meta{font-size:15px;opacity:.85;white-space:nowrap}
+.timer{position:fixed;top:0;inset-inline:0;height:5px;z-index:600;background:transparent}
+.timer i{display:block;height:100%;background:var(--sand);width:100%}
+.timer.low i{background:var(--accent)}
+.dock{position:fixed;bottom:calc(var(--attr,16px) + 10px);left:50%;transform:translateX(-50%);z-index:500;display:flex;gap:8px;width:min(560px,calc(100% - 24px))}
+.dock input{flex:1;font:inherit;font-size:18px;padding:12px 14px;border-radius:10px;border:2px solid var(--sand);background:var(--paper);color:var(--ink)}
+button{font:inherit;font-weight:700;font-size:17px;min-height:46px;padding:10px 20px;border-radius:10px;border:0;background:var(--sand);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.panel{position:fixed;inset:0;z-index:700;display:grid;place-items:center;padding:16px;background:rgba(13,27,20,.55)}
+.card{background:var(--paper);border-radius:16px;padding:24px;width:min(520px,100%);max-height:calc(100% - 32px);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.card h1{font-size:clamp(32px,7vw,46px);line-height:1.05;margin:0 0 6px}
+.card h2{font-size:26px;margin:0 0 8px}
+.card p{margin:4px 0 14px}
+fieldset{border:0;padding:0;margin:0 0 16px}
+legend{font-weight:700;margin-bottom:6px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opts label{flex:1 1 140px;display:flex;gap:8px;align-items:center;padding:10px 12px;border:2px solid #cfc6b0;border-radius:10px;cursor:pointer;min-height:46px}
+.opts input{accent-color:var(--accent);width:18px;height:18px;margin:0;flex:none}
+.opts label:has(input:checked){border-color:var(--ink);background:#fff}
+.big{font-size:44px;font-weight:700;line-height:1}
+.small{font-size:13px;opacity:.75}
+table{width:100%;border-collapse:collapse;margin:10px 0}
+td,th{padding:6px 4px;border-bottom:1px solid #d9d0bb;text-align:start}
+td.n{text-align:end;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--accent);font-weight:700}
+.hidden{display:none!important}
+.leaflet-container{font:inherit}
+.tag{background:var(--paper);color:var(--ink);border:0;border-radius:6px;font-weight:700;padding:2px 6px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.tag:before{display:none}
+.leaflet-tooltip{left:0;top:0}   /* Leaflet positions from the left; in an RTL page the default is the right */
+/* Feedback sits on the map without blocking it, so the pin can still be seen and the map dragged */
+#feedback{background:transparent;place-items:end center;pointer-events:none;padding:12px 12px calc(var(--attr,16px) + 10px)}
+#feedback .card{pointer-events:auto}
+.fb{display:flex;gap:16px;align-items:center;margin-bottom:12px}
+.fb p{margin:0;overflow-wrap:anywhere}
+#backBtn{position:fixed;bottom:calc(var(--attr,16px) + 10px);left:50%;transform:translateX(-50%);z-index:600}
+.leaflet-bar a,.leaflet-touch .leaflet-bar a{width:44px;height:44px;line-height:44px;font-size:22px}
+.leaflet-top{top:var(--top,0px)}
+.leaflet-control-attribution{direction:ltr;font-size:11px;line-height:1.35}
+/* Phones, upright or sideways */
+@media (max-width:700px),(max-height:500px){
+  .bar{padding:10px 12px;gap:2px 12px}
+  .bar .q{font-size:20px;line-height:1.3}
+  .bar .meta{font-size:14px}
+  .card{padding:16px}
+  .card h1{font-size:30px}
+  #setupForm p{margin:2px 0 10px}
+  #setupForm fieldset{margin-bottom:10px}
+  #setupForm legend{margin-bottom:4px}
+  .opts{gap:6px}
+  .opts label{padding:8px;gap:7px;line-height:1.25}
+  .opts label{flex-basis:130px}
+  .opts.tight label{flex-basis:88px;padding:8px 6px;gap:6px;font-size:15px;white-space:nowrap}
+  .opts .desc{display:none}
+  .start{position:sticky;bottom:-16px;padding:8px 0 16px;margin-bottom:-16px;background:var(--paper)}
+  /* The answer box hangs under the question, where no on-screen keyboard can cover it */
+  #dockName{bottom:auto;top:calc(var(--bar,56px) + 8px)}
+  #feedback .card{padding:12px 14px}
+  #feedback .big{font-size:34px}
+  .fb{gap:12px;margin-bottom:8px;line-height:1.35}
+  .tag{font-size:13px}
+  .leaflet-control-attribution{font-size:10px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="timer hidden" id="timer"><i id="tbar"></i></div>
+<div class="bar hidden" id="bar"><div class="q" id="q"></div><div class="meta" id="meta"></div></div>
+<div class="dock hidden" id="dockFind"><button id="confirm" disabled style="flex:1">אישור מיקום</button></div>
+<form class="dock hidden" id="dockName" autocomplete="off"><input id="answer" enterkeyhint="send" autocorrect="off" spellcheck="false" placeholder="איך קוראים למקום?" aria-label="שם המקום"><button>שליחה</button></form>
+
+<div class="panel" id="setup"><form class="card" id="setupForm">
+<h1>מכירים את הארץ?</h1>
+<p>8 מקומות על תצלום לוויין, בלי שמות על המפה.</p>
+<fieldset><legend>סוג המקומות</legend><div class="opts">
+<label><input type="radio" name="kind" value="all" checked>הכול</label>
+<label><input type="radio" name="kind" value="settlement">יישובים</label>
+<label><input type="radio" name="kind" value="stream">נחלים</label>
+<label><input type="radio" name="kind" value="poi">מקומות עניין</label></div></fieldset>
+<fieldset><legend>כיוון המשחק</legend><div class="opts">
+<label><input type="radio" name="mode" value="find" checked>נותנים שם, אני מוצא</label>
+<label><input type="radio" name="mode" value="name">נותנים נקודה, אני אומר מה זה</label></div></fieldset>
+<fieldset><legend>רמת קושי</legend><div class="opts tight">
+<label><input type="radio" name="level" value="1" checked><span>קל<span class="desc">: גדולים ומוכרים</span></span></label>
+<label><input type="radio" name="level" value="2">בינוני</label>
+<label><input type="radio" name="level" value="3"><span>קשה<span class="desc">: כל השאר</span></span></label></div></fieldset>
+<fieldset><legend>זמן לכל מקום</legend><div class="opts tight">
+<label><input type="radio" name="time" value="20">20 שניות</label>
+<label><input type="radio" name="time" value="40" checked>40 שניות</label>
+<label><input type="radio" name="time" value="60">60 שניות</label></div></fieldset>
+<div class="start"><button id="start" style="width:100%" disabled>מתחילים</button></div>
+<p class="small" id="status" role="status">טוען את רשימת המקומות…</p>
+</form></div>
+
+<div class="panel hidden" id="feedback"><div class="card" id="fbBody"></div></div>
+<div class="panel hidden" id="end"><div class="card" id="endBody"></div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const ROUNDS = 8;
+const SCALE_KM = 12;      // score decay distance
+const FULL_KM = 0.5;      // full score radius
+const ISRAEL = [[29.48, 34.2], [33.34, 35.9]];
+const $ = id => document.getElementById(id);
+const ACCENT = '#ff5a36', SAND = '#e8c872';
+const small = matchMedia('(max-width:700px),(max-height:500px)');   // same condition as the CSS
+
+// ---------- places ----------
+// {name, alt:[...], type, lat, lon, pop?, len_km?, line?:[[lat,lon],...], tier}, built by scripts/build_places.py
+let PLACES = [], NORM_INDEX = [];
+const groupOf = p => p.type === 'settlement' || p.type === 'stream' ? p.type : 'poi';
+const ASK = { settlement: 'היישוב', stream: 'הנחל', peak: 'הפסגה', spring: 'המעיין', viewpoint: 'נקודת התצפית', island: 'האי', valley: 'העמק או המכתש' };
+const at = p => [p.lat, p.lon];
+
+// ---------- map ----------
+const map = L.map('map', { zoomControl: false, attributionControl: true, minZoom: innerHeight < 700 ? 6 : 7, maxZoom: 16,
+  maxBounds: [[27.5, 32.0], [35.0, 38.0]], maxBoundsViscosity: 0.8 });
+L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg', {
+  maxNativeZoom: 15, maxZoom: 16,
+  attribution: '<a href="https://s2maps.eu">Sentinel-2 cloudless 2024</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)'
+}).addTo(map);
+map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>')
+  .addAttribution('Places © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL)');
+const zoomCtl = L.control.zoom({ position: small.matches ? 'topleft' : 'bottomright', zoomInTitle: 'התקרבות', zoomOutTitle: 'התרחקות' }).addTo(map);
+small.addEventListener('change', () => zoomCtl.setPosition(small.matches ? 'topleft' : 'bottomright'));
+map.fitBounds(ISRAEL);
+const layer = L.layerGroup().addTo(map);
+
+// How much of the map is covered at the top and the bottom by our own panels and the keyboard
+const vv = window.visualViewport;
+const keyboard = () => vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
+function covered() {
+  let top = 0, bottom = Math.max(keyboard(), document.querySelector('.leaflet-control-attribution').offsetHeight);
+  for (const id of ['bar', 'dockFind', 'dockName', 'fbBody']) {
+    const r = $(id).getBoundingClientRect();
+    if (!r.height) continue;
+    if (r.top + r.bottom < innerHeight) top = Math.max(top, r.bottom); else bottom = Math.max(bottom, innerHeight - r.top);
+  }
+  return { top, bottom };
+}
+function layout() {
+  const css = document.documentElement.style;
+  css.setProperty('--attr', document.querySelector('.leaflet-control-attribution').offsetHeight + 'px');
+  css.setProperty('--bar', $('bar').offsetHeight + 'px');
+  css.setProperty('--top', covered().top + 'px');
+}
+// Frame points inside the part of the map that is actually visible
+function fit(pts, maxZoom, animate, margin = [44, 24]) {
+  layout();
+  let { top, bottom } = covered();
+  top += margin[0]; bottom += margin[1];                                   // room for the name tag and the markers
+  const spare = innerHeight - 60 - top - bottom;
+  if (spare < 0) bottom = Math.max(0, bottom + spare);
+  map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [28, top], paddingBottomRight: [28, bottom], maxZoom, animate });
+}
+const dot = (pt, color, radius = 9) => L.circleMarker(pt, { radius, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1 }).addTo(layer);
+const tag = (marker, text) => marker.bindTooltip(esc(text), { permanent: true, direction: 'top', className: 'tag', offset: [0, -8] });
+const dashed = (a, b) => L.polyline([a, b], { color: '#fff', dashArray: '6 6', weight: 2 }).addTo(layer);
+function drawStream(p, weight = 5) {
+  L.polyline(p.line, { color: '#fff', weight: weight + 4, opacity: .9, interactive: false }).addTo(layer);
+  L.polyline(p.line, { color: ACCENT, weight, interactive: false }).addTo(layer);
+}
+
+// ---------- helpers ----------
+const rad = d => d * Math.PI / 180;
+function distKm(a, b) {
+  const dLat = rad(b[0] - a[0]), dLon = rad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+// Closest point of a place to pt: the place itself, or for a stream the closest point along its course
+function nearest(pt, p) {
+  if (!p.line) return { pt: at(p), km: distKm(pt, at(p)) };
+  const k = Math.cos(rad(pt[0])); let best = null, bestD = Infinity;
+  for (let i = 1; i < p.line.length; i++) {
+    const [y1, x1] = p.line[i - 1], [y2, x2] = p.line[i];
+    const dx = (x2 - x1) * k, dy = y2 - y1, len = dx * dx + dy * dy;
+    const t = len ? Math.max(0, Math.min(1, ((pt[1] - x1) * k * dx + (pt[0] - y1) * dy) / len)) : 0;
+    const q = [y1 + t * (y2 - y1), x1 + t * (x2 - x1)], d = ((q[1] - pt[1]) * k) ** 2 + (q[0] - pt[0]) ** 2;
+    if (d < bestD) { bestD = d; best = q; }
+  }
+  return { pt: best, km: distKm(pt, best) };
+}
+const scoreFor = km => Math.round(1000 * Math.exp(-Math.max(0, km - FULL_KM) / SCALE_KM));
+const fmtKm = km => km < 1 ? Math.round(km * 1000) + ' מ׳' : km.toFixed(1) + ' ק״מ';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Hebrew normalisation for typo-tolerant answers
+const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
+function norm(s) {
+  return s.replace(/[\u0591-\u05C7]/g, '')
+    .replace(/['"׳״`’‘“”]/g, '')
+    .replace(/[-–—־_.,]/g, ' ')
+    .replace(/[ךםןףץ]/g, c => FINALS[c])
+    .replace(/\s+/g, ' ').trim()
+    .replace(/[הא](?= |$)/g, '')   // trailing ה / א
+    .replace(/[יו]/g, '')          // full vs defective spelling
+    .replace(/ /g, '');
+}
+function lev(a, b) {
+  const m = a.length, n = b.length; let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+function variants(p) {
+  const v = [p.name, ...(p.alt || [])], parts = p.name.split(/\s*[-–]\s*/);
+  if (parts.length > 1 && parts[0].length >= 2) v.push(parts[0]);
+  return v.map(norm).filter(Boolean);
+}
+function matches(typed, p) {
+  const t = norm(typed); if (!t) return false;
+  return variants(p).some(v => lev(t, v) <= (v.length <= 3 ? 0 : v.length <= 6 ? 1 : 2));
+}
+function findTyped(typed) {   // exact-normalised lookup of another place, identical spelling first
+  const t = norm(typed); if (!t) return null;
+  const hits = NORM_INDEX.filter(([, vs]) => vs.includes(t)).map(([p]) => p);
+  return hits.find(p => p.name === typed) || hits[0] || null;
+}
+
+// ---------- game state ----------
+let G = null, pin = null, timerId = null, deadline = 0;
+
+function pick(level, kind) {
+  const all = PLACES.filter(p => p.tier === level && (kind === 'all' || groupOf(p) === kind));
+  let best = [];
+  for (let tries = 0; tries < 200 && best.length < ROUNDS; tries++) {   // small pools can paint themselves into a corner
+    const pool = all.slice(), out = [];
+    while (out.length < ROUNDS && pool.length) {
+      const p = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+      if (out.every(o => o.name !== p.name && distKm(at(o), at(p)) > 8)) out.push(p);
+    }
+    if (out.length > best.length) best = out;
+  }
+  return best;
+}
+
+function load() {
+  $('status').textContent = 'טוען את רשימת המקומות…';
+  fetch('data/places.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(data => {
+    PLACES = data; NORM_INDEX = data.map(p => [p, variants(p)]);
+    $('start').disabled = false;
+    $('status').textContent = `${data.length.toLocaleString('he')} מקומות, מתוך OpenStreetMap.`;
+  }).catch(() => {
+    $('status').innerHTML = 'לא הצלחנו לטעון את רשימת המקומות. <button type="button" id="retry">לנסות שוב</button>';
+    $('retry').onclick = load;
+  });
+}
+
+$('setupForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!PLACES.length) return;
+  const f = new FormData(e.target);
+  G = { mode: f.get('mode'), level: +f.get('level'), time: +f.get('time'), qs: pick(+f.get('level'), f.get('kind')), i: 0, res: [] };
+  $('setup').classList.add('hidden');
+  next();
+});
+
+function frameQuestion() {
+  const p = G.qs[G.i];
+  if (G.mode === 'find') fit(ISRAEL, undefined, false, [4, 4]);
+  else fit(p.line || [at(p)], p.line ? 13 : G.level === 1 ? 12 : 13, false);
+}
+
+function next() {
+  layer.clearLayers(); pin = null;
+  const p = G.qs[G.i];
+  $('bar').classList.remove('hidden');
+  $('meta').textContent = `מקום ${G.i + 1} מתוך ${G.qs.length} · ניקוד ${G.res.reduce((s, r) => s + r.score, 0)}`;
+  if (G.mode === 'find') {
+    $('q').innerHTML = `איפה <b>${esc(p.name)}</b>?` + (p.line ? '<span class="hint">אפשר לדקור בכל מקום לאורך הנחל</span>' : '');
+    $('dockFind').classList.remove('hidden'); $('confirm').disabled = true;
+  } else {
+    $('q').textContent = `מה שם ${ASK[p.type] || 'האתר'}?`;
+    $('dockName').classList.remove('hidden'); $('answer').value = '';
+    $('answer').placeholder = p.line ? 'השם המלא, כולל "נחל"' : 'איך קוראים למקום?';
+    if (p.line) drawStream(p, 6);
+    else {
+      L.circleMarker(at(p), { radius: 14, color: ACCENT, weight: 3, fill: false }).addTo(layer);
+      L.circleMarker(at(p), { radius: 3, color: ACCENT, fillOpacity: 1 }).addTo(layer);
+    }
+    // On a touch screen focusing would throw the keyboard over the map before it has been seen
+    if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => $('answer').focus(), 50);
+  }
+  frameQuestion();
+  startTimer();
+}
+
+function startTimer() {
+  clearInterval(timerId);
+  $('timer').classList.remove('hidden', 'low');
+  deadline = Date.now() + G.time * 1000;
+  timerId = setInterval(() => {
+    const left = deadline - Date.now(), frac = Math.max(0, left / (G.time * 1000));
+    $('tbar').style.width = (frac * 100) + '%';
+    $('timer').classList.toggle('low', left < 6000);
+    if (left <= 0) submit(true);
+  }, 100);
+}
+
+map.on('click', e => {
+  if (!G || G.mode !== 'find' || $('dockFind').classList.contains('hidden')) return;
+  if (pin) pin.setLatLng(e.latlng);
+  else pin = dot(e.latlng, SAND, 8);
+  $('confirm').disabled = false;
+});
+$('confirm').addEventListener('click', () => submit(false));
+$('dockName').addEventListener('submit', e => { e.preventDefault(); submit(false); });
+
+function submit(timeout) {
+  clearInterval(timerId);
+  $('timer').classList.add('hidden');
+  $('dockFind').classList.add('hidden'); $('dockName').classList.add('hidden');
+  $('answer').blur();                                        // closes the phone keyboard
+  const p = G.qs[G.i];
+  const r = { p, name: p.name, truth: at(p), score: 0, km: null, text: '' };
+  let frame = p.line || [r.truth], zoom = G.mode === 'find' ? 11 : 13;
+  if (p.line) drawStream(p);
+  if (G.mode === 'find') {
+    if (pin) {
+      const g = pin.getLatLng(); r.guess = [g.lat, g.lng];
+      const n = nearest(r.guess, p); r.truth = n.pt; r.km = n.km; r.score = scoreFor(n.km);
+      dashed(r.truth, r.guess);
+      frame = [r.truth, r.guess]; zoom = 13;
+    }
+    r.text = pin ? `הדקירה שלך במרחק <b>${fmtKm(r.km)}</b>${p.line ? ' מהנחל' : ''}` : 'הזמן נגמר בלי דקירה';
+  } else {
+    const typed = $('answer').value.trim(); r.typed = typed;
+    if (typed && matches(typed, p)) { r.score = 1000; r.km = 0; r.text = `<span class="ok">נכון!</span> ${esc(p.name)}`; }
+    else {
+      const other = typed && findTyped(typed);
+      if (other) {
+        const n = nearest(at(other), p); r.guess = at(other); r.truth = n.pt; r.km = n.km; r.score = scoreFor(n.km);
+        if (other.line) L.polyline(other.line, { color: SAND, weight: 4, interactive: false }).addTo(layer);
+        tag(dot(r.guess, SAND, 8), other.name);
+        dashed(r.truth, r.guess);
+        frame = [r.truth, r.guess];
+        r.text = `<span class="bad">לא בדיוק.</span> ${esc(other.name)} במרחק ${fmtKm(r.km)} משם${r.score ? ', אז יש ניקוד חלקי' : ''}.`;
+      } else r.text = typed ? `<span class="bad">לא נכון.</span> כתבת "${esc(typed)}".` : 'הזמן נגמר.';
+      r.text += `<br>התשובה: <b>${esc(p.name)}</b>`;
+    }
+  }
+  tag(dot(r.truth, ACCENT), p.name);
+  if (timeout && G.mode === 'find' && pin) r.text = 'הזמן נגמר, נלקחה הדקירה האחרונה.<br>' + r.text;
+  G.res.push(r);
+  const last = G.i === G.qs.length - 1;
+  $('fbBody').innerHTML = `<div class="fb"><div class="big">${r.score}</div><p>${r.text}</p></div><button id="nextBtn" style="width:100%">${last ? 'לסיכום' : 'המקום הבא'}</button>`;
+  $('feedback').classList.remove('hidden');
+  fit(frame, zoom);
+  $('nextBtn').focus({ preventScroll: true });
+  $('nextBtn').onclick = () => { $('feedback').classList.add('hidden'); if (last) finish(); else { G.i++; next(); } };
+}
+
+function finish() {
+  $('bar').classList.add('hidden');
+  layer.clearLayers();
+  const total = G.res.reduce((s, r) => s + r.score, 0);
+  const pts = [];
+  G.res.forEach(r => {
+    if (r.p.line) drawStream(r.p, 3);
+    pts.push(r.truth);
+    if (r.guess) { pts.push(r.guess); dashed(r.truth, r.guess); dot(r.guess, SAND, 6); }
+    tag(dot(r.truth, ACCENT, 7), r.name);
+  });
+  const rows = G.res.map(r => `<tr><td>${esc(r.name)}</td><td>${r.km == null ? '–' : r.km === 0 ? 'נכון' : fmtKm(r.km)}</td><td class="n">${r.score}</td></tr>`).join('');
+  $('endBody').innerHTML = `<h2>סיום המשחק</h2><div class="big">${total} <span class="small">מתוך ${G.qs.length * 1000}</span></div>
+    <table><thead><tr><th>מקום</th><th>${G.mode === 'find' ? 'מרחק' : 'תוצאה'}</th><th>ניקוד</th></tr></thead><tbody>${rows}</tbody></table>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="again" style="flex:1">משחק חדש</button><button id="look" style="flex:1;background:#fff">להסתכל במפה</button></div>`;
+  $('end').classList.remove('hidden');
+  fit(pts, 13, false);
+  $('again').onclick = () => { $('end').classList.add('hidden'); layer.clearLayers(); fit(ISRAEL, undefined, false, [4, 4]); $('setup').classList.remove('hidden'); };
+  $('look').onclick = () => { $('end').classList.add('hidden'); $('backBtn').classList.remove('hidden'); fit(pts, 13); };
+}
+const back = document.createElement('button');
+back.id = 'backBtn'; back.className = 'hidden'; back.textContent = 'חזרה לסיכום';
+back.onclick = () => { back.classList.add('hidden'); $('end').classList.remove('hidden'); };
+document.body.appendChild(back);
+
+// ---------- screen changes ----------
+addEventListener('resize', layout);
+if (vv) {
+  let open = false;
+  vv.addEventListener('resize', () => {
+    layout();
+    const now = keyboard() > 120;
+    if (now === open) return;
+    open = now;                                              // keep the marked place in the strip above the keyboard
+    if (G && G.mode === 'name' && !$('dockName').classList.contains('hidden')) frameQuestion();
+  });
+}
+layout();
+load();
+}
+</script>
+</body>
+</html>
